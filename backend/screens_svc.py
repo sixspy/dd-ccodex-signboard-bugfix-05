@@ -1,6 +1,8 @@
 """屏幕台账。"""
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Header, HTTPException
 
 from audit_svc import write_audit, write_history
@@ -25,6 +27,7 @@ def _enrich(row: dict, zone: dict | None = None) -> dict:
 @router.get("")
 def list_screens(authorization: str | None = Header(default=None)):
     current_user(authorization)
+    now = time.time()
     with connect() as conn:
         rows = conn.execute(
             """
@@ -33,11 +36,30 @@ def list_screens(authorization: str | None = Header(default=None)):
             ORDER BY s.id
             """
         ).fetchall()
+        ov_stats = {
+            r["screen_id"]: r
+            for r in conn.execute(
+                """
+                SELECT screen_id,
+                       SUM(CASE WHEN active=1 THEN 1 ELSE 0 END) AS active_cnt,
+                       SUM(CASE WHEN active=1 AND expires_at IS NOT NULL AND expires_at<=? THEN 1 ELSE 0 END) AS expired_cnt,
+                       SUM(CASE WHEN active=1 AND (expires_at IS NULL OR expires_at>?) THEN 1 ELSE 0 END) AS effective_cnt
+                FROM overrides WHERE official=1
+                GROUP BY screen_id
+                """,
+                (now, now),
+            ).fetchall()
+        }
     items = []
     for r in rows:
         d = dict(r)
         d["status_label"] = SCREEN_STATUS_LABEL.get(d["status"], d["status"])
         d["zone_type_label"] = ZONE_TYPE_LABEL.get(d["zone_type"], d["zone_type"])
+        stat = ov_stats.get(d["id"])
+        # 失效时刻与 active 联检：过期未熄单独成列，账实不靠页角徽章
+        d["override_active"] = stat["active_cnt"] if stat else 0
+        d["override_expired"] = stat["expired_cnt"] if stat else 0
+        d["override_effective"] = stat["effective_cnt"] if stat else 0
         items.append(d)
     return {"items": items}
 

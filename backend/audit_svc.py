@@ -13,20 +13,30 @@ router = APIRouter(prefix="/api/audit", tags=["audit"])
 
 def write_audit(actor: str, action: str, payload: dict) -> None:
     with connect() as conn:
-        conn.execute(
-            "INSERT INTO audit_log(actor,action,payload,created_at) VALUES(?,?,?,?)",
-            (actor, action, json.dumps(payload, ensure_ascii=False), time.time()),
-        )
+        audit_with_conn(conn, actor, action, payload)
         conn.commit()
 
 
 def write_history(entity_kind: str, entity_id: int, action: str, detail: str, actor: str) -> None:
     with connect() as conn:
-        conn.execute(
-            "INSERT INTO change_history(entity_kind,entity_id,action,detail,actor,created_at) VALUES(?,?,?,?,?,?)",
-            (entity_kind, entity_id, action, detail, actor, time.time()),
-        )
+        history_with_conn(conn, entity_kind, entity_id, action, detail, actor)
         conn.commit()
+
+
+def audit_with_conn(conn, actor: str, action: str, payload: dict) -> None:
+    """同事务审计：随调用方连接一起提交，跨表账实同生共死。"""
+    conn.execute(
+        "INSERT INTO audit_log(actor,action,payload,created_at) VALUES(?,?,?,?)",
+        (actor, action, json.dumps(payload, ensure_ascii=False), time.time()),
+    )
+
+
+def history_with_conn(conn, entity_kind: str, entity_id: int, action: str, detail: str, actor: str) -> None:
+    """同事务变更历史：随调用方连接一起提交。"""
+    conn.execute(
+        "INSERT INTO change_history(entity_kind,entity_id,action,detail,actor,created_at) VALUES(?,?,?,?,?,?)",
+        (entity_kind, entity_id, action, detail, actor, time.time()),
+    )
 
 
 @router.get("/recent")
